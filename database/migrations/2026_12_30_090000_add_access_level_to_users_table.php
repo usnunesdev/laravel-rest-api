@@ -1,0 +1,27 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('users', function (Blueprint $table): void {
+            $table->string('access_level', 16)->default('writer');
+        });
+
+        DB::statement("ALTER TABLE users ADD CONSTRAINT users_access_level_check CHECK (access_level IN ('reader', 'writer'))");
+    }
+
+    public function down(): void
+    {
+        DB::statement('ALTER TABLE users DROP CONSTRAINT users_access_level_check');
+
+        Schema::table('users', function (Blueprint $table): void {
+            $table->dropColumn('access_level');
+        });
+    }
+};
