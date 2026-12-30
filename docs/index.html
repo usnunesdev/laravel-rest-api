@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catálogo API · Referência v1</title>
+  <style>
+    :root { color-scheme: light; --ink:#152238; --muted:#63738b; --line:#e3eaf2; --blue:#2764d8; --green:#147d64; --red:#b5434b; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f4f7fb; color:var(--ink); font:15px/1.55 "Segoe UI",system-ui,sans-serif; }
+    header { background:linear-gradient(120deg,#101b30,#1d365b); color:#fff; padding:48px max(28px,calc((100vw - 1120px)/2)); }
+    header small { color:#9cb5d8; font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+    h1 { margin:10px 0 6px; font-size:34px; letter-spacing:-.03em; }
+    header p { max-width:690px; margin:0; color:#c4d2e6; }
+    .badge { display:inline-block; margin-top:20px; padding:5px 11px; border:1px solid #45607f; border-radius:99px; color:#d7e6ff; font-size:12px; }
+    .layout { display:grid; grid-template-columns:205px minmax(0,820px); gap:36px; max-width:1120px; margin:30px auto; padding:0 24px; align-items:start; }
+    nav { position:sticky; top:24px; display:grid; gap:6px; padding:14px; background:#fff; border:1px solid var(--line); border-radius:12px; }
+    nav a { color:#52637c; text-decoration:none; padding:8px 10px; border-radius:7px; font-size:13px; }
+    nav a:hover { background:#eef4fd; color:var(--blue); }
+    main { min-width:0; }
+    section { margin-bottom:22px; padding:24px 26px; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 4px 18px #263b5508; }
+    h2 { margin:0 0 12px; font-size:20px; letter-spacing:-.02em; }
+    p { color:var(--muted); margin:8px 0; }
+    .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:16px; }
+    .stat { padding:13px; border:1px solid var(--line); border-radius:10px; }
+    .stat b { display:block; font-size:18px; }
+    .stat span { color:var(--muted); font-size:12px; }
+    .route { display:grid; grid-template-columns:60px minmax(150px,1fr) 1fr; gap:10px; align-items:center; padding:11px 0; border-top:1px solid #edf1f6; font:13px/1.4 ui-monospace,Consolas,monospace; }
+    .method { text-align:center; border-radius:5px; padding:4px 6px; font-size:10px; font-weight:800; letter-spacing:.04em; background:#eaf2ff; color:#2055af; }
+    .post { background:#e6f6ef; color:#13795b; } .delete { background:#fff0ed; color:#b5434b; }
+    code { color:#30496b; font-family:ui-monospace,Consolas,monospace; font-size:.92em; }
+    pre { overflow:auto; margin:14px 0 0; padding:17px; background:#101b2b; border-radius:9px; color:#d7e6fa; font:12px/1.65 ui-monospace,Consolas,monospace; }
+    .note { margin-top:14px; padding:12px 14px; background:#eef5ff; border-left:3px solid var(--blue); border-radius:5px; color:#435a7a; font-size:13px; }
+    .errors { display:grid; grid-template-columns:54px 1fr 1fr; gap:8px 12px; font-size:13px; padding:8px 0; border-top:1px solid #edf1f6; }
+    .errors b { color:var(--red); }
+    a { color:var(--blue); }
+    footer { padding:12px 0 30px; color:#8190a5; font-size:12px; }
+    @media(max-width:760px) { .layout { display:block; margin-top:18px; } nav { position:static; display:flex; overflow:auto; margin-bottom:16px; } nav a { white-space:nowrap; } .grid { grid-template-columns:1fr; } .route { grid-template-columns:55px 1fr; } .route span:last-child { grid-column:2; color:var(--muted); } header { padding:32px 24px; } h1 { font-size:28px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <small>Referência rápida · REST</small>
+    <h1>Catálogo API <span style="color:#88b5ff">v1</span></h1>
+    <p>Produtos, permissões e movimentos de estoque com respostas previsíveis e repetição segura de operações.</p>
+    <span class="badge">Laravel 13 · Sanctum · PostgreSQL</span>
+  </header>
+  <div class="layout">
+    <nav aria-label="Seções">
+      <a href="#visao-geral">Visão geral</a>
+      <a href="#autenticacao">Autenticação</a>
+      <a href="#catalogo">Catálogo</a>
+      <a href="#estoque">Estoque</a>
+      <a href="#erros">Erros</a>
+      <a href="openapi.yaml">OpenAPI 3.1</a>
+    </nav>
+    <main>
+      <section id="visao-geral">
+        <h2>Contrato estável para consumidores</h2>
+        <p>Todos os recursos usam JSON. Datas seguem ISO 8601 em UTC; listas incluem metadados e links de paginação.</p>
+        <div class="grid">
+          <div class="stat"><b>60 min</b><span>validade do token</span></div>
+          <div class="stat"><b>5 por minuto</b><span>emissões por e-mail e IP</span></div>
+          <div class="stat"><b>1 chave</b><span>para repetir o mesmo movimento</span></div>
+        </div>
+        <div class="note">Base local: <code>http://127.0.0.1:8012/api/v1</code>. O perfil define as permissões; a API não aceita abilities enviadas pelo cliente.</div>
+      </section>
+      <section id="autenticacao">
+        <h2>Autenticação</h2>
+        <div class="route"><span class="method post">POST</span><code>/auth/tokens</code><span>emite token Bearer por dispositivo</span></div>
+        <div class="route"><span class="method">GET</span><code>/me</code><span>identidade e abilities do token atual</span></div>
+        <div class="route"><span class="method delete">DELETE</span><code>/auth/tokens/current</code><span>revoga só o token usado na chamada</span></div>
+        <pre>Authorization: Bearer &lt;token&gt;
+Accept: application/json</pre>
+        <p>O perfil reader consulta o catálogo. O perfil writer também cadastra e movimenta estoque.</p>
+      </section>
+      <section id="catalogo">
+        <h2>Catálogo</h2>
+        <div class="route"><span class="method">GET</span><code>/categories</code><span>categorias ativas</span></div>
+        <div class="route"><span class="method">GET</span><code>/products?q=monitor&amp;active=1</code><span>busca, filtros e paginação</span></div>
+        <div class="route"><span class="method post">POST</span><code>/products</code><span>cria com saldo inicial zero</span></div>
+        <div class="route"><span class="method">PUT/PATCH</span><code>/products/{id}</code><span>substituição ou alteração parcial</span></div>
+        <div class="note">Preço é inteiro em centavos. SKU é normalizado para maiúsculas. O saldo não pode ser alterado pelo CRUD.</div>
+      </section>
+      <section id="estoque">
+        <h2>Movimentos idempotentes</h2>
+        <div class="route"><span class="method post">POST</span><code>/products/{id}/movements</code><span>entrada ou saída de unidades</span></div>
+        <pre>Idempotency-Key: saida-lote-001
+Content-Type: application/json
+
+{"type":"out","quantity":3}</pre>
+        <p>A primeira operação retorna 201. Uma repetição igual retorna 200 com o mesmo ID. A mesma chave com outro conteúdo retorna 409. A transação bloqueia o produto e grava saldo e histórico juntos.</p>
+      </section>
+      <section id="erros">
+        <h2>Erros previsíveis</h2>
+        <div class="errors"><b>401</b><code>unauthenticated</code><span>token ausente ou inválido</span></div>
+        <div class="errors"><b>403</b><code>forbidden</code><span>perfil sem permissão</span></div>
+        <div class="errors"><b>409</b><code>insufficient_stock</code><span>saldo menor que a saída</span></div>
+        <div class="errors"><b>409</b><code>idempotency_conflict</code><span>chave usada com conteúdo diferente</span></div>
+        <div class="errors"><b>422</b><code>validation_failed</code><span>campo ou filtro inválido</span></div>
+        <div class="errors"><b>429</b><code>rate_limited</code><span>limite de emissão de token atingido</span></div>
+      </section>
+      <footer>Dados e contas do seeder são fictícios e destinados ao ambiente local.</footer>
+    </main>
+  </div>
+</body>
+</html>

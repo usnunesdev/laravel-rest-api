@@ -1,0 +1,117 @@
+{
+  "info": {
+    "_postman_id": "0f1ea9b4-7c0e-4f8c-957a-574160dce704",
+    "name": "Catálogo API v1",
+    "description": "Fluxo local para autenticação, catálogo, estoque, idempotência, permissões e revogação.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 · Autenticação",
+      "item": [
+        {
+          "name": "Emitir token de escrita",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('token de escrita criado', () => pm.response.to.have.status(201));",
+            "const body = pm.response.json();",
+            "pm.expect(body.data.abilities).to.include('catalog:write');",
+            "pm.environment.set('writerToken', body.data.token);"
+          ] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{writerEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"device_name\": \"postman-local\"\n}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/tokens" }
+        },
+        {
+          "name": "Credenciais inválidas",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('credenciais inválidas retornam 401 genérico', () => pm.response.to.have.status(401));", "pm.expect(pm.response.json().code).to.eql('unauthenticated');"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"inexistente@catalogo.test\",\n  \"password\": \"incorreta\",\n  \"device_name\": \"postman-local\"\n}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/tokens" }
+        },
+        {
+          "name": "Emitir token de leitura",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('token de leitura criado', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.expect(body.data.abilities).to.eql(['catalog:read']);", "pm.environment.set('readerToken', body.data.token);"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{readerEmail}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"device_name\": \"consulta-local\"\n}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/auth/tokens" }
+        }
+      ]
+    },
+    {
+      "name": "02 · Catálogo",
+      "item": [
+        {
+          "name": "Listar categorias",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('categorias acessíveis', () => pm.response.to.have.status(200));", "const body = pm.response.json();", "pm.expect(body.data.length).to.be.greaterThan(0);", "pm.environment.set('categoryId', body.data[0].id);"] } }],
+          "request": { "method": "GET", "header": [], "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/categories" }
+        },
+        {
+          "name": "Criar produto",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.environment.set('productSku', 'RUN-' + Date.now().toString().slice(-9));"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('produto criado sem saldo inicial', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.expect(body.data.stock).to.eql(0);", "pm.environment.set('productId', body.data.id);"] } }
+          ],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Produto de execução Postman\",\n  \"sku\": \"{{productSku}}\",\n  \"category_id\": {{categoryId}},\n  \"price_cents\": 34900,\n  \"active\": true\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products" }
+        },
+        {
+          "name": "Filtrar catálogo",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('filtro e paginação retornam coleção', () => pm.response.to.have.status(200));", "const body = pm.response.json();", "pm.expect(body.data[0].sku).to.eql(pm.environment.get('productSku'));", "pm.expect(body.meta.total).to.be.at.least(1);"] } }],
+          "request": { "method": "GET", "header": [], "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products?q={{productSku}}&active=1&sort=name&per_page=5" }
+        }
+      ]
+    },
+    {
+      "name": "03 · Movimentos idempotentes",
+      "item": [
+        {
+          "name": "Entrada de 10 unidades",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.environment.set('inKey', 'in-' + Date.now());"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('entrada registrada', () => pm.response.to.have.status(201));", "pm.expect(pm.response.json().data.stock_after).to.eql(10);"] } }
+          ],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{inKey}}" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"in\",\n  \"quantity\": 10\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products/{{productId}}/movements" }
+        },
+        {
+          "name": "Saída de 3 unidades",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.environment.set('outKey', 'out-' + Date.now());"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('saída registrada', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.expect(body.data.stock_after).to.eql(7);", "pm.environment.set('outMovementId', body.data.id);"] } }
+          ],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{outKey}}" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"out\",\n  \"quantity\": 3\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products/{{productId}}/movements" }
+        },
+        {
+          "name": "Repetir a saída sem novo desconto",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('repetição idempotente retorna 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().data.id).to.eql(Number(pm.environment.get('outMovementId')));", "pm.expect(pm.response.json().data.stock_after).to.eql(7);"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{outKey}}" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"out\",\n  \"quantity\": 3\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products/{{productId}}/movements" }
+        },
+        {
+          "name": "Reutilizar chave com outro conteúdo",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('conteúdo diferente retorna conflito', () => pm.response.to.have.status(409));", "pm.expect(pm.response.json().code).to.eql('idempotency_conflict');"] } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{outKey}}" }], "body": { "mode": "raw", "raw": "{\n  \"type\": \"out\",\n  \"quantity\": 4\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products/{{productId}}/movements" }
+        }
+      ]
+    },
+    {
+      "name": "04 · Permissões e revogação",
+      "item": [
+        {
+          "name": "Leitor consulta produtos",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('leitor pode consultar', () => pm.response.to.have.status(200));"] } }],
+          "request": { "method": "GET", "header": [], "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{readerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products?per_page=5" }
+        },
+        {
+          "name": "Leitor não pode criar produto",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["pm.environment.set('blockedSku', 'DENY-' + Date.now());"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('escrita negada', () => pm.response.to.have.status(403));", "pm.expect(pm.response.json().code).to.eql('forbidden');"] } }
+          ],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"name\": \"Operação bloqueada\",\n  \"sku\": \"{{blockedSku}}\",\n  \"category_id\": {{categoryId}},\n  \"price_cents\": 100,\n  \"active\": true\n}", "options": { "raw": { "language": "json" } } }, "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{readerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/products" }
+        },
+        {
+          "name": "Revogar token de escrita",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('token atual revogado', () => pm.response.to.have.status(204));"] } }],
+          "request": { "method": "DELETE", "header": [], "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/auth/tokens/current" }
+        },
+        {
+          "name": "Token revogado recebe 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('token revogado não pode ser reutilizado', () => pm.response.to.have.status(401));", "pm.expect(pm.response.json().code).to.eql('unauthenticated');"] } }],
+          "request": { "method": "GET", "header": [], "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{writerToken}}", "type": "string" }] }, "url": "{{baseUrl}}/me" }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,448 @@
+openapi: 3.1.0
+info:
+  title: Catálogo API
+  version: 1.0.0
+  description: API REST para catálogo de produtos e movimentações de estoque com autenticação Sanctum e idempotência.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:8012/api/v1
+    description: Desenvolvimento local
+tags:
+  - name: Autenticação
+    description: Emissão, consulta e revogação de tokens Bearer.
+  - name: Catálogo
+    description: Consulta e manutenção de categorias e produtos.
+  - name: Estoque
+    description: Histórico imutável e movimentos idempotentes.
+paths:
+  /auth/tokens:
+    post:
+      tags: [Autenticação]
+      security: []
+      summary: Emite um token pessoal
+      description: O servidor define as permissões do token a partir do perfil e limita cinco tentativas por minuto por e-mail e IP.
+      operationId: issueToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, device_name]
+              properties:
+                email: { type: string, format: email, example: editor@catalogo.test }
+                password: { type: string, format: password, example: CatalogoDemo#2026 }
+                device_name: { type: string, minLength: 1, maxLength: 100, example: cliente-local }
+      responses:
+        '201':
+          description: Token criado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [token, token_type, expires_at, abilities]
+                    properties:
+                      token: { type: string, description: Exibido somente nesta resposta }
+                      token_type: { const: Bearer }
+                      expires_at: { type: string, format: date-time }
+                      abilities:
+                        type: array
+                        items: { type: string, enum: [catalog:read, catalog:write] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /me:
+    get:
+      tags: [Autenticação]
+      operationId: getCurrentIdentity
+      summary: Retorna a identidade do token
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Identidade e permissões
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      name: { type: string }
+                      email: { type: string, format: email }
+                      access_level: { type: string, enum: [reader, writer] }
+                      abilities: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/tokens/current:
+    delete:
+      tags: [Autenticação]
+      operationId: revokeCurrentToken
+      summary: Revoga somente o token atual
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Token removido }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /categories:
+    get:
+      tags: [Catálogo]
+      operationId: listCategories
+      summary: Lista categorias ativas
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Categorias disponíveis
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Category' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /products:
+    get:
+      tags: [Catálogo]
+      operationId: listProducts
+      summary: Consulta produtos com filtros e paginação
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 160 }, description: Busca por nome ou SKU }
+        - { name: category_id, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: active, in: query, schema: { type: boolean }, description: Aceita 0 para inativos }
+        - { name: min_price_cents, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: max_price_cents, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, -name, price_cents, -price_cents, created_at, -created_at], default: -created_at } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Página do catálogo
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedProducts'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [Catálogo]
+      operationId: createProduct
+      summary: Cadastra produto sem alterar saldo
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201':
+          description: Produto criado
+          headers:
+            Location: { schema: { type: string, format: uri } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /products/{product}:
+    parameters:
+      - { name: product, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [Catálogo]
+      operationId: getProduct
+      summary: Consulta um produto
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Produto encontrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Catálogo]
+      operationId: replaceProduct
+      summary: Substitui os campos editáveis do produto
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '200':
+          description: Produto atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    patch:
+      tags: [Catálogo]
+      operationId: updateProduct
+      summary: Altera somente os campos enviados
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductPatch' }
+      responses:
+        '200':
+          description: Produto atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Product' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    delete:
+      tags: [Catálogo]
+      operationId: deleteProduct
+      summary: Remove produto que ainda não possui movimentos
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Produto removido }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /products/{product}/movements:
+    parameters:
+      - { name: product, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [Estoque]
+      operationId: listProductMovements
+      summary: Lista o histórico de movimentos
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Página do histórico em ordem mais recente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/StockMovement' } }
+                  links: { $ref: '#/components/schemas/PaginationLinks' }
+                  meta: { $ref: '#/components/schemas/PaginationMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Estoque]
+      operationId: recordProductMovement
+      summary: Registra entrada ou saída de estoque
+      description: A mesma chave, ator, produto e operação devolvem o movimento original. Uma mesma chave com outro conteúdo retorna 409.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, quantity]
+              properties:
+                type: { type: string, enum: [in, out] }
+                quantity: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Movimento registrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/StockMovement' }
+        '200':
+          description: Repetição idempotente do movimento original
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/StockMovement' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
+  schemas:
+    Category:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        slug: { type: string }
+    ProductInput:
+      type: object
+      additionalProperties: false
+      required: [name, sku, category_id, price_cents, active]
+      properties:
+        name: { type: string, maxLength: 160 }
+        sku: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' }
+        category_id: { type: integer, minimum: 1 }
+        price_cents: { type: integer, minimum: 0 }
+        active: { type: boolean }
+    ProductPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Todos os campos são opcionais em PATCH. O saldo não pode ser definido pelo CRUD.
+      properties:
+        name: { type: string, maxLength: 160 }
+        sku: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' }
+        category_id: { type: integer, minimum: 1 }
+        price_cents: { type: integer, minimum: 0 }
+        active: { type: boolean }
+    Product:
+      type: object
+      required: [id, name, sku, category, price_cents, active, stock, created_at, updated_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        sku: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        price_cents: { type: integer, minimum: 0 }
+        active: { type: boolean }
+        stock: { type: integer, minimum: 0, readOnly: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    StockMovement:
+      type: object
+      required: [id, product_id, type, quantity, stock_after, idempotency_key, created_at]
+      properties:
+        id: { type: integer }
+        product_id: { type: integer }
+        type: { type: string, enum: [in, out] }
+        quantity: { type: integer, minimum: 1 }
+        stock_after: { type: integer, minimum: 0 }
+        idempotency_key: { type: string }
+        created_at: { type: string, format: date-time }
+    PaginationLinks:
+      type: object
+      properties:
+        first: { type: [string, 'null'], format: uri-reference }
+        last: { type: [string, 'null'], format: uri-reference }
+        prev: { type: [string, 'null'], format: uri-reference }
+        next: { type: [string, 'null'], format: uri-reference }
+    PaginationMeta:
+      type: object
+      properties:
+        current_page: { type: integer }
+        from: { type: [integer, 'null'] }
+        last_page: { type: integer }
+        path: { type: string, format: uri-reference }
+        per_page: { type: integer }
+        to: { type: [integer, 'null'] }
+        total: { type: integer }
+    PaginatedProducts:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Product' } }
+        links: { $ref: '#/components/schemas/PaginationLinks' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
+    Error:
+      type: object
+      required: [message, code]
+      properties:
+        message: { type: string }
+        code: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+  responses:
+    Unauthorized:
+      description: Token ausente, inválido ou expirado
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Autenticação necessária., code: unauthenticated }
+    Forbidden:
+      description: O perfil não possui a permissão necessária
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Você não tem permissão para esta operação., code: forbidden }
+    NotFound:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Recurso não encontrado., code: not_found }
+    Conflict:
+      description: Estado atual, saldo ou chave de idempotência impede a operação
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            saldoInsuficiente:
+              value: { message: O saldo disponível não atende à saída solicitada., code: insufficient_stock }
+            chaveReutilizada:
+              value: { message: A chave já foi usada com outra movimentação., code: idempotency_conflict }
+    ValidationError:
+      description: Os campos enviados são inválidos
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            message: Os dados enviados são inválidos.
+            code: validation_failed
+            errors:
+              quantity: [The quantity field must be at least 1.]
+    RateLimited:
+      description: Limite de autenticação atingido
+      headers:
+        Retry-After: { schema: { type: integer } }
+        X-RateLimit-Limit: { schema: { type: integer } }
+        X-RateLimit-Remaining: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { message: Limite de tentativas excedido., code: rate_limited }

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: demo_catalogo_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d demo_catalogo_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: demo_catalogo_test
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, mbstring, pdo_pgsql, zip
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+      - name: Prepare application
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+      - name: Validate Composer metadata
+        run: composer validate --strict
+      - name: Check formatting
+        run: vendor/bin/pint --test
+      - name: Run API tests
+        run: php artisan test
+      - name: Seed the local demonstration database
+        run: php artisan migrate:fresh --force --seed
+      - name: Start the API server
+        run: |
+          nohup php artisan serve --host=127.0.0.1 --port=8012 >/tmp/catalogo-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8012/up >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/catalogo-api.log
+          exit 1
+      - name: Run the Postman collection
+        run: npx --yes newman@6 run docs/postman/catalogo.postman_collection.json --environment docs/postman/catalogo-local.postman_environment.json
+      - name: Lint OpenAPI
+        run: npx --yes @redocly/cli@1 lint docs/openapi.yaml
